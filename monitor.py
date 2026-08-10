@@ -152,17 +152,27 @@ def search_vinted_html(session, query: str, min_price=None, max_price=None) -> l
 
     # Also try finding item cards in HTML
     if not listings:
-        for item in soup.select("[class*='ItemBox'] a, [data-testid*='item'] a"):
-            href = item.get("href", "")
+        for link in soup.select("a[data-testid*='overlay-link']"):
+            href = link.get("href", "")
             if "/items/" not in href:
                 continue
             if not href.startswith("http"):
                 href = "https://www.vinted.pl" + href
-            title_el = item.select_one("[class*='title'], [class*='Title']")
-            price_el = item.select_one("[class*='price'], [class*='Price']")
+
+            # Title and price are in the title/alt attributes
+            full_title = link.get("title", "")
+            # Format: "Przewijak Leander, Marka: Leander, Stan: Bardzo dobry, 345.00 zł, ..."
+            parts = [p.strip() for p in full_title.split(",")]
+            title = parts[0] if parts else "?"
+            price = "?"
+            for part in parts:
+                if "zł" in part:
+                    price = part.strip()
+                    break
+
             listings.append({
-                "title": title_el.get_text(strip=True) if title_el else "?",
-                "price": price_el.get_text(strip=True) if price_el else "?",
+                "title": title,
+                "price": price,
                 "url": href,
             })
 
