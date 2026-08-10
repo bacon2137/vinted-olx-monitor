@@ -42,15 +42,13 @@ def save_seen(seen):
 
 def notify(topic: str, title: str, message: str, url: str = None):
     """Send notification via ntfy.sh."""
-    data = message.encode("utf-8")
-    headers = {"Title": title}
+    payload = {"topic": topic, "title": title, "message": message}
     if url:
-        headers["Click"] = url
-        headers["Actions"] = f"view, Open, {url}"
+        payload["click"] = url
+        payload["actions"] = [{"action": "view", "label": "Open", "url": url}]
     resp = requests.post(
-        f"https://ntfy.sh/{topic}",
-        data=data,
-        headers=headers,
+        "https://ntfy.sh",
+        json=payload,
     )
     resp.raise_for_status()
 
