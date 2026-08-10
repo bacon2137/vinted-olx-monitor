@@ -23,6 +23,9 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run monitor
+        env:
+          VINTED_COOKIES: ${{ secrets.VINTED_COOKIES }}
+          OLX_COOKIES: ${{ secrets.OLX_COOKIES }}
         run: python monitor.py
 
       - name: Commit seen listings

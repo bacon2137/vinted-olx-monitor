@@ -3,6 +3,7 @@
 
 import json
 import hashlib
+import os
 import time
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -18,6 +19,10 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept-Language": "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
 }
 
 
@@ -61,22 +66,31 @@ def make_id(url: str) -> str:
 
 def search_vinted(query: str, min_price=None, max_price=None) -> list[dict]:
     """Search Vinted.pl and return listings."""
-    params = {"search_text": query, "order": "newest_first"}
+    cookies_str = os.environ.get("VINTED_COOKIES", "")
+    if not cookies_str:
+        print("[Vinted] WARNING: No VINTED_COOKIES env var set")
+        return []
+
+    session = requests.Session()
+    session.headers.update(HEADERS)
+
+    # Parse cookies from string
+    for cookie in cookies_str.split("; "):
+        if "=" in cookie:
+            key, val = cookie.split("=", 1)
+            session.cookies.set(key.strip(), val.strip())
+
+    params = {
+        "search_text": query,
+        "order": "newest_first",
+        "per_page": 20,
+    }
     if min_price:
         params["price_from"] = min_price
     if max_price:
         params["price_to"] = max_price
 
-    # Vinted requires a session cookie first
-    session = requests.Session()
-    session.headers.update(HEADERS)
-
-    # Get session cookies
-    session.get("https://www.vinted.pl")
-    time.sleep(1)
-
     url = "https://www.vinted.pl/api/v2/catalog/items"
-    params["per_page"] = 20
 
     try:
         resp = session.get(url, params=params)
@@ -92,7 +106,6 @@ def search_vinted(query: str, min_price=None, max_price=None) -> list[dict]:
             "title": item.get("title", ""),
             "price": f"{item.get('price', '')} {item.get('currency', 'PLN')}",
             "url": item.get("url", f"https://www.vinted.pl/items/{item.get('id', '')}"),
-            "image": item.get("photo", {}).get("url", ""),
         })
     return listings
 
@@ -101,6 +114,20 @@ def search_vinted(query: str, min_price=None, max_price=None) -> list[dict]:
 
 def search_olx(query: str, min_price=None, max_price=None) -> list[dict]:
     """Search OLX.pl and return listings."""
+    cookies_str = os.environ.get("OLX_COOKIES", "")
+    if not cookies_str:
+        print("[OLX] WARNING: No OLX_COOKIES env var set")
+        return []
+
+    session = requests.Session()
+    session.headers.update(HEADERS)
+
+    # Parse cookies from string
+    for cookie in cookies_str.split("; "):
+        if "=" in cookie:
+            key, val = cookie.split("=", 1)
+            session.cookies.set(key.strip(), val.strip())
+
     encoded = quote_plus(query)
     url = f"https://www.olx.pl/oferty/q-{encoded}/"
 
@@ -109,9 +136,6 @@ def search_olx(query: str, min_price=None, max_price=None) -> list[dict]:
         params["search[filter_float_price:from]"] = min_price
     if max_price:
         params["search[filter_float_price:to]"] = max_price
-
-    session = requests.Session()
-    session.headers.update(HEADERS)
 
     try:
         resp = session.get(url, params=params)
