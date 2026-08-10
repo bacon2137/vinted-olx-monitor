@@ -4,6 +4,7 @@
 import json
 import hashlib
 import os
+import re
 import time
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -19,10 +20,6 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept-Language": "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "none",
 }
 
 
@@ -64,21 +61,19 @@ def make_id(url: str) -> str:
 
 # --- Vinted Scraper ---
 
-def search_vinted(query: str, min_price=None, max_price=None) -> list[dict]:
-    """Search Vinted.pl and return listings."""
-    cookies_str = os.environ.get("VINTED_COOKIES", "")
-    if not cookies_str:
-        print("[Vinted] WARNING: No VINTED_COOKIES env var set")
-        return []
-
+def get_vinted_session_cookie():
+    """Get a fresh Vinted session by visiting the site."""
     session = requests.Session()
     session.headers.update(HEADERS)
+    # Visit the main page to get session cookies
+    resp = session.get("https://www.vinted.pl", allow_redirects=True)
+    return session
 
-    # Parse cookies from string
-    for cookie in cookies_str.split("; "):
-        if "=" in cookie:
-            key, val = cookie.split("=", 1)
-            session.cookies.set(key.strip(), val.strip())
+
+def search_vinted(query: str, min_price=None, max_price=None) -> list[dict]:
+    """Search Vinted.pl using their web catalog API."""
+    session = get_vinted_session_cookie()
+    time.sleep(1)
 
     params = {
         "search_text": query,
@@ -90,14 +85,21 @@ def search_vinted(query: str, min_price=None, max_price=None) -> list[dict]:
     if max_price:
         params["price_to"] = max_price
 
+    # Try the catalog API with the session cookies we got
     url = "https://www.vinted.pl/api/v2/catalog/items"
-
     try:
         resp = session.get(url, params=params)
+        if resp.status_code == 401 or resp.status_code == 403:
+            # Try alternative: scrape the HTML search page
+            print(f"[Vinted] API blocked ({resp.status_code}), trying HTML scrape...")
+            return search_vinted_html(session, query, min_price, max_price)
         resp.raise_for_status()
         data = resp.json()
+    except requests.exceptions.HTTPError as e:
+        print(f"[Vinted] API error, trying HTML: {e}")
+        return search_vinted_html(session, query, min_price, max_price)
     except Exception as e:
-        print(f"[Vinted] Error fetching results for '{query}': {e}")
+        print(f"[Vinted] Error: {e}")
         return []
 
     listings = []
@@ -110,23 +112,136 @@ def search_vinted(query: str, min_price=None, max_price=None) -> list[dict]:
     return listings
 
 
+def search_vinted_html(session, query: str, min_price=None, max_price=None) -> list[dict]:
+    """Fallback: scrape Vinted search results HTML page."""
+    params = {"search_text": query, "order": "newest_first"}
+    if min_price:
+        params["price_from"] = min_price
+    if max_price:
+        params["price_to"] = max_price
+
+    url = "https://www.vinted.pl/catalog"
+    try:
+        resp = session.get(url, params=params)
+        resp.raise_for_status()
+    except Exception as e:
+        print(f"[Vinted] HTML scrape failed: {e}")
+        return []
+
+    # Try to extract items from embedded JSON in the page
+    listings = []
+
+    # Vinted embeds catalog data in script tags
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    # Look for JSON data in script tags
+    for script in soup.find_all("script"):
+        text = script.string or ""
+        if "catalogItems" in text or "items" in text:
+            # Try to extract JSON
+            match = re.search(r'"items"\s*:\s*(\[.*?\])', text)
+            if match:
+                try:
+                    items = json.loads(match.group(1))
+                    for item in items:
+                        listings.append({
+                            "title": item.get("title", ""),
+                            "price": f"{item.get('price', '')}",
+                            "url": item.get("url", item.get("path", "")),
+                        })
+                except json.JSONDecodeError:
+                    pass
+
+    # Also try finding item cards in HTML
+    if not listings:
+        for item in soup.select("[class*='ItemBox'] a, [data-testid*='item'] a"):
+            href = item.get("href", "")
+            if "/items/" not in href:
+                continue
+            if not href.startswith("http"):
+                href = "https://www.vinted.pl" + href
+            title_el = item.select_one("[class*='title'], [class*='Title']")
+            price_el = item.select_one("[class*='price'], [class*='Price']")
+            listings.append({
+                "title": title_el.get_text(strip=True) if title_el else "?",
+                "price": price_el.get_text(strip=True) if price_el else "?",
+                "url": href,
+            })
+
+    return listings
+
+
 # --- OLX Scraper ---
 
 def search_olx(query: str, min_price=None, max_price=None) -> list[dict]:
-    """Search OLX.pl and return listings."""
+    """Search OLX.pl using their internal API."""
+    # OLX has a public-facing API for search
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": HEADERS["User-Agent"],
+        "Accept": "application/json",
+    })
+
+    # Try the OLX API endpoint
+    params = {
+        "offset": 0,
+        "limit": 20,
+        "query": query,
+        "sort_by": "created_at:desc",
+    }
+    if min_price:
+        params["filter_refiners"] = f"spell_checker,price_from:{min_price}"
+    if max_price:
+        params["filter_refiners"] = f"spell_checker,price_to:{max_price}"
+
+    # OLX mobile API
+    api_url = "https://www.olx.pl/api/v1/offers/"
+    api_params = {
+        "offset": 0,
+        "limit": 20,
+        "query": query,
+        "sort_by": "created_at:desc",
+    }
+    if max_price:
+        api_params["filter_float_price:to"] = max_price
+    if min_price:
+        api_params["filter_float_price:from"] = min_price
+
+    try:
+        resp = session.get(api_url, params=api_params)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as e:
+        print(f"[OLX] API error: {e}")
+        # Fallback to HTML with cookies
+        return search_olx_html(query, min_price, max_price)
+
+    listings = []
+    for item in data.get("data", []):
+        title = item.get("title", "")
+        url = item.get("url", "")
+        price = "?"
+        for param in item.get("params", []):
+            if param.get("key") == "price":
+                price = param.get("value", {}).get("label", "?")
+                break
+        listings.append({"title": title, "price": price, "url": url})
+
+    return listings
+
+
+def search_olx_html(query: str, min_price=None, max_price=None) -> list[dict]:
+    """Fallback: scrape OLX HTML with cookies."""
     cookies_str = os.environ.get("OLX_COOKIES", "")
-    if not cookies_str:
-        print("[OLX] WARNING: No OLX_COOKIES env var set")
-        return []
 
     session = requests.Session()
     session.headers.update(HEADERS)
 
-    # Parse cookies from string
-    for cookie in cookies_str.split("; "):
-        if "=" in cookie:
-            key, val = cookie.split("=", 1)
-            session.cookies.set(key.strip(), val.strip())
+    if cookies_str:
+        for cookie in cookies_str.split("; "):
+            if "=" in cookie:
+                key, val = cookie.split("=", 1)
+                session.cookies.set(key.strip(), val.strip())
 
     encoded = quote_plus(query)
     url = f"https://www.olx.pl/oferty/q-{encoded}/"
@@ -141,13 +256,12 @@ def search_olx(query: str, min_price=None, max_price=None) -> list[dict]:
         resp = session.get(url, params=params)
         resp.raise_for_status()
     except Exception as e:
-        print(f"[OLX] Error fetching results for '{query}': {e}")
+        print(f"[OLX] HTML scrape failed: {e}")
         return []
 
     soup = BeautifulSoup(resp.text, "html.parser")
     listings = []
 
-    # OLX listing cards
     for card in soup.select("[data-cy='l-card']"):
         link_el = card.select_one("a")
         title_el = card.select_one("h6")
