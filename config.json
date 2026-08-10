@@ -7,14 +7,14 @@
       "platform": "vinted",
       "query": "przewijak leander",
       "min_price": null,
-      "max_price": 250
+      "max_price": 500
     },
     {
       "name": "Przewijak Leander (OLX)",
       "platform": "olx",
       "query": "przewijak leander",
       "min_price": null,
-      "max_price": 250
+      "max_price": 500
     }
   ]
 }
