@@ -326,6 +326,7 @@ def main():
             try:
                 notify(topic, title, message, url=listing["url"])
                 print(f"  ✓ Notified: {listing['title'][:50]}")
+                time.sleep(0.5)  # Rate limit for ntfy
             except Exception as e:
                 print(f"  ✗ Notification failed: {e}")
 
