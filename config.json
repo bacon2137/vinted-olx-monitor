@@ -1,0 +1,20 @@
+{
+  "ntfy_topic": "my-vinted-olx-alerts",
+  "check_interval_minutes": 5,
+  "searches": [
+    {
+      "name": "Przewijak Leander (Vinted)",
+      "platform": "vinted",
+      "query": "przewijak leander",
+      "min_price": null,
+      "max_price": 250
+    },
+    {
+      "name": "Przewijak Leander (OLX)",
+      "platform": "olx",
+      "query": "przewijak leander",
+      "min_price": null,
+      "max_price": 250
+    }
+  ]
+}
