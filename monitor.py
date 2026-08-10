@@ -288,6 +288,7 @@ def main():
     seen = load_seen()
     topic = config["ntfy_topic"]
     new_count = 0
+    failed_searches = []
 
     for search in config["searches"]:
         name = search["name"]
@@ -307,6 +308,9 @@ def main():
             continue
 
         print(f"  Found {len(listings)} listings")
+
+        if len(listings) == 0:
+            failed_searches.append(f"- {name} ({platform})")
 
         for listing in listings:
             lid = make_id(listing["url"])
@@ -331,6 +335,15 @@ def main():
                 print(f"  ✗ Notification failed: {e}")
 
         time.sleep(2)  # Be polite between searches
+
+    # Alert if a scraper returned 0 results (possible cookie/auth issue)
+    if failed_searches:
+        alert_msg = "Scrapers zwrocily 0 wynikow:\n" + "\n".join(failed_searches)
+        alert_msg += "\n\nMozliwe ze cookies wygasly. Odswiez je!"
+        try:
+            notify(topic, "⚠️ Scraper moze nie dzialac", alert_msg)
+        except Exception:
+            pass
 
     save_seen(seen)
     print(f"\nDone. {new_count} new listings found.")
